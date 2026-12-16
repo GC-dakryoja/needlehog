@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>니들호그</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111827;color:white;font-family:system-ui,sans-serif}
+main{width:min(100%,1100px);padding:18px}h1{text-align:center;letter-spacing:.12em}
+.panel,.controls{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin:12px}
+input,button{font:inherit;padding:10px 13px;border:0;border-radius:8px}button{cursor:pointer;background:#f4f4f5;color:#111827;font-weight:700}
+#status{text-align:center;min-height:28px;color:#cbd5e1}
+canvas{display:block;width:100%;aspect-ratio:16/9;border-radius:12px;background:linear-gradient(#68b9eb 0 60%,#dcecf2 60% 63%,#4d8d50 63% 72%,#a65e45 72%)}
+.hud{display:flex;justify-content:space-between;margin:8px 2px;font-weight:700}
+small{display:block;text-align:center;color:#cbd5e1;margin-top:10px}
+</style>
+</head>
+<body><main>
+<h1>니들호그</h1>
+<div class="panel"><input id="name" maxlength="12" placeholder="닉네임"><button id="find">온라인 빠른 매칭</button></div>
+<div id="status">닉네임을 입력하고 온라인 매칭을 시작해.</div>
+<div class="hud"><span id="left">P1 0</span><span id="round">ROUND 1</span><span id="right">P2 0</span></div>
+<canvas id="game" width="960" height="540"></canvas>
+<div class="controls">
+<button data-move="-1">← 이동</button><button data-attack="top">상 공격</button><button data-attack="middle">중 공격</button><button data-attack="bottom">하 공격</button>
+<button data-defend="top">상 방어</button><button data-defend="middle">중 방어</button><button data-defend="bottom">하 방어</button><button data-move="1">이동 →</button>
+</div>
+<small>초기 온라인 테스트 버전 · 키 설정, 로컬 2인, 게임패드는 후속 구현 예정</small>
+</main>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket=io(), canvas=document.querySelector("#game"),ctx=canvas.getContext("2d");
+let state=null;
+const status=document.querySelector("#status");
+document.querySelector("#find").onclick=()=>{
+  socket.emit("queue",{name:document.querySelector("#name").value||"Player"});
+  status.textContent="상대를 찾는 중…";
+};
+socket.on("queueStatus",()=>status.textContent="상대를 찾는 중…");
+socket.on("matchFound",s=>{state=s;status.textContent="상대가 연결됐어. 준비!";});
+socket.on("state",s=>{state=s;});
+socket.on("roundResult",r=>{status.textContent=r.matchOver?"경기 종료":"라운드 종료";});
+socket.on("opponentLeft",()=>status.textContent="상대가 나가서 승리했어.");
+function send(data){if(state?.phase==="playing")socket.emit("input",data);}
+document.querySelectorAll("[data-move]").forEach(b=>b.onclick=()=>send({move:Number(b.dataset.move)}));
+document.querySelectorAll("[data-attack]").forEach(b=>b.onclick=()=>send({attack:b.dataset.attack}));
+document.querySelectorAll("[data-defend]").forEach(b=>b.onclick=()=>send({defend:b.dataset.defend}));
+function draw(){
+  ctx.clearRect(0,0,960,540);
+  ctx.fillStyle="#4d8d50";ctx.fillRect(0,345,960,40);
+  ctx.fillStyle="#a65e45";ctx.fillRect(0,385,960,155);
+  ctx.fillStyle="#fff";ctx.fillRect(0,330,960,15);
+  if(state){
+    const [a,b]=state.players;
+    document.querySelector("#left").textContent=a.name+" "+a.score;
+    document.querySelector("#right").textContent=b.name+" "+b.score;
+    document.querySelector("#round").textContent="ROUND "+state.round;
+    for(const p of state.players){
+      const x=480+p.x;
+      ctx.fillStyle="#fff";ctx.fillRect(x-13,270,26,75);
+      ctx.beginPath();ctx.arc(x,250,15,0,Math.PI*2);ctx.fill();
+    }
+    if(state.phase==="countdown"){
+      ctx.font="bold 64px sans-serif";ctx.textAlign="center";ctx.fillStyle="#fff";
+      ctx.fillText(state.countdown||"GO",480,170);
+    }
+    if(state.phase==="matchOver"){
+      ctx.font="bold 48px sans-serif";ctx.textAlign="center";ctx.fillStyle="#fff";
+      ctx.fillText("MATCH OVER",480,180);
+    }
+  }
+  requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>
