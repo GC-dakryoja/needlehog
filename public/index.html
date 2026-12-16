@@ -135,6 +135,7 @@ function updateLocal(now){
   s.knockbackLevel=1+Math.floor((now-s.roundAt)/20000);
   const [a,b]=s.players;
   for(const p of s.players){
+   if(p.move!==0)p.facing=p.move>0?1:-1;
    p.vx+=p.move*0.55;p.x+=p.vx;p.vx*=0.88;
    if(p.defense<100)p.defense=Math.min(100,p.defense+0.35);
    if(p.x<=-390||p.x>=390){endLocalRound(p);break;}
@@ -156,10 +157,15 @@ function updateLocal(now){
     a.action=null;b.action=null;
    }else{
     for(const [attacker,defender] of [[a,b],[b,a]]){
-     if(!fresh(attacker.action)||attacker.action.type!=="attack"||!fresh(defender.action)||defender.action.type!=="defend")continue;
-     if(defender.defense>=20){defender.defense-=20;defender.vx+=(defender===a?-2:2);}
-     else defender.vx+=(defender===a?-force:force);
-     attacker.action=null;defender.action=null;
+     if(!fresh(attacker.action)||attacker.action.type!=="attack")continue;
+     if(fresh(defender.action)&&defender.action.type==="defend"){
+      if(defender.defense>=20){defender.defense-=20;defender.vx+=(defender===a?-2:2);}
+      else defender.vx+=(defender===a?-force:force);
+      attacker.action=null;defender.action=null;
+     }else if(!fresh(defender.action)){
+      defender.vx+=(defender===a?-force:force);
+      attacker.action=null;
+     }
     }
    }
   }
