@@ -5,71 +5,209 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>니들호그</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111827;color:white;font-family:system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111827;color:#fff;font-family:system-ui,sans-serif}
 main{width:min(100%,1100px);padding:18px}h1{text-align:center;letter-spacing:.12em}
 .panel,.controls{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin:12px}
-input,button{font:inherit;padding:10px 13px;border:0;border-radius:8px}button{cursor:pointer;background:#f4f4f5;color:#111827;font-weight:700}
+input,button{font:inherit;padding:10px 13px;border:0;border-radius:8px}input{min-width:150px}button{cursor:pointer;background:#f4f4f5;color:#111827;font-weight:700}
+button.primary{background:#86efac}button:disabled{opacity:.45;cursor:not-allowed}
 #status{text-align:center;min-height:28px;color:#cbd5e1}
 canvas{display:block;width:100%;aspect-ratio:16/9;border-radius:12px;background:linear-gradient(#68b9eb 0 60%,#dcecf2 60% 63%,#4d8d50 63% 72%,#a65e45 72%)}
 .hud{display:flex;justify-content:space-between;margin:8px 2px;font-weight:700}
+.controls button{min-width:80px}
 small{display:block;text-align:center;color:#cbd5e1;margin-top:10px}
+#setup{display:none;position:fixed;inset:0;background:#000b;z-index:5;place-items:center;padding:18px}
+#setup .dialog{width:min(100%,520px);background:#1f2937;border:1px solid #475569;border-radius:14px;padding:22px}
+#setup h2{text-align:center;margin-top:0}#prompt{text-align:center;font-size:1.2rem;margin:22px 0}
+#keylist{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.keyitem{background:#374151;border-radius:8px;padding:8px;display:flex;justify-content:space-between}
+#setup .hint{text-align:center;color:#cbd5e1;font-size:.9rem}
 </style>
 </head>
 <body><main>
 <h1>니들호그</h1>
-<div class="panel"><input id="name" maxlength="12" placeholder="닉네임"><button id="find">온라인 빠른 매칭</button></div>
-<div id="status">닉네임을 입력하고 온라인 매칭을 시작해.</div>
-<div class="hud"><span id="left">P1 0</span><span id="round">ROUND 1</span><span id="right">P2 0</span></div>
+<div class="panel"><input id="name" maxlength="12" placeholder="온라인 닉네임"><button id="local" class="primary">로컬 2인 플레이</button><button id="find">온라인 빠른 매칭</button></div>
+<div id="status">플레이 모드를 선택해.</div>
+<div class="hud"><span id="left">P1 0</span><span id="round">ROUND -</span><span id="right">P2 0</span></div>
 <canvas id="game" width="960" height="540"></canvas>
-<div class="controls">
+<div class="controls" id="onlineControls">
 <button data-move="-1">← 이동</button><button data-attack="top">상 공격</button><button data-attack="middle">중 공격</button><button data-attack="bottom">하 공격</button>
 <button data-defend="top">상 방어</button><button data-defend="middle">중 방어</button><button data-defend="bottom">하 방어</button><button data-move="1">이동 →</button>
 </div>
-<small>초기 온라인 테스트 버전 · 키 설정, 로컬 2인, 게임패드는 후속 구현 예정</small>
+<small>로컬 모드는 설정한 키보드로 조작해. 온라인 모드는 아래 버튼으로 조작할 수 있어.</small>
 </main>
+<div id="setup"><div class="dialog">
+<h2>로컬 조작키 설정</h2><div id="prompt">P1 왼쪽 이동 키를 눌러줘.</div>
+<div id="keylist"></div><p class="hint">화면 안내에 따라 12개 키를 차례로 지정해. 이미 지정한 키는 다시 사용할 수 없어.</p>
+</div></div>
 <script src="/socket.io/socket.io.js"></script>
 <script>
-const socket=io(), canvas=document.querySelector("#game"),ctx=canvas.getContext("2d");
-let state=null;
-const status=document.querySelector("#status");
+const socket=io(),canvas=document.querySelector("#game"),ctx=canvas.getContext("2d");
+const status=document.querySelector("#status"),setup=document.querySelector("#setup");
+const onlineControls=document.querySelector("#onlineControls");
+let mode="idle",onlineState=null,localState=null,keyMap=[{},{}],bindingStep=0;
+const actions=[
+ {id:"left",label:"왼쪽 이동"},{id:"right",label:"오른쪽 이동"},
+ {id:"top",label:"상 공격"},{id:"middle",label:"중 공격"},
+ {id:"bottom",label:"하 공격"},{id:"defend",label:"방어"}
+];
+const keyName=k=>k===" "?"Space":k.length===1?k.toUpperCase():k;
+function renderKeyList(){
+ const el=document.querySelector("#keylist");el.innerHTML="";
+ for(let p=0;p<2;p++)for(const a of actions){
+  const item=document.createElement("div");item.className="keyitem";
+  const label=document.createElement("span");label.textContent="P"+(p+1)+" "+a.label;
+  const val=document.createElement("b");val.textContent=keyMap[p][a.id]?keyName(keyMap[p][a.id]):"—";
+  item.append(label,val);el.append(item);
+ }
+}
+function beginBinding(){
+ mode="binding";bindingStep=0;keyMap=[{},{}];setup.style.display="grid";renderKeyList();showBindingPrompt();
+}
+function showBindingPrompt(){
+ const p=Math.floor(bindingStep/actions.length),a=actions[bindingStep%actions.length];
+ document.querySelector("#prompt").textContent="P"+(p+1)+" "+a.label+" 키를 눌러줘. ("+(bindingStep+1)+"/12)";
+}
+function allAssignedKeys(){return Object.values(keyMap).flatMap(v=>Object.values(v));}
+function onBindingKey(e){
+ if(mode!=="binding")return;
+ e.preventDefault();const key=e.key;
+ if(key==="Escape"||key==="Tab"||key==="Shift"||key==="Control"||key==="Alt"||key==="Meta")return;
+ if(allAssignedKeys().includes(key)){status.textContent="이미 사용 중인 키야. 다른 키를 눌러줘.";return;}
+ const p=Math.floor(bindingStep/actions.length),a=actions[bindingStep%actions.length];
+ keyMap[p][a.id]=key;bindingStep++;renderKeyList();
+ if(bindingStep<12){showBindingPrompt();return;}
+ setup.style.display="none";startLocalGame();
+}
+document.addEventListener("keydown",e=>{if(mode==="binding")onBindingKey(e);});
+document.querySelector("#local").onclick=beginBinding;
+
+function makeLocalPlayer(index){
+ return {id:"p"+index,name:"P"+(index+1),x:index===0?-180:180,vx:0,score:0,
+ facing:index===0?1:-1,defense:100,action:null,move:0};
+}
+function startLocalGame(){
+ mode="local";onlineControls.style.display="none";
+ localState={players:[makeLocalPlayer(0),makeLocalPlayer(1)],round:1,phase:"countdown",
+ countdown:3,phaseAt:performance.now(),roundAt:performance.now(),knockbackLevel:1,winner:null};
+ status.textContent="로컬 2인 경기 준비. 3초 후 시작!";
+}
+function localKeyDown(key){
+ if(mode!=="local"||localState.phase!=="playing")return;
+ localState.players.forEach((p,i)=>{
+  const map=keyMap[i];
+  if(key===map.left)p.move=-1;
+  if(key===map.right)p.move=1;
+  if(key===map.top||key===map.middle||key===map.bottom){
+   p.action={type:"attack",height:key===map.top?"top":key===map.middle?"middle":"bottom",at:performance.now()};
+  }
+  if(key===map.defend)p.action={type:"defend",height:"any",at:performance.now()};
+ });
+}
+function localKeyUp(key){
+ if(mode!=="local")return;
+ localState?.players.forEach((p,i)=>{
+  if(key===keyMap[i].left&&p.move===-1)p.move=0;
+  if(key===keyMap[i].right&&p.move===1)p.move=0;
+ });
+}
+document.addEventListener("keydown",e=>{if(mode==="local"&&!e.repeat){localKeyDown(e.key);}});
+document.addEventListener("keyup",e=>localKeyUp(e.key));
+
+function endLocalRound(loser){
+ const s=localState;if(s.phase!=="playing")return;
+ const winner=s.players.find(p=>p!==loser);winner.score++;s.winner=winner.name;
+ s.phase=winner.score>=3?"matchOver":"roundOver";s.phaseAt=performance.now();
+ status.textContent=winner.name+" 라운드 승리!";
+}
+function resetLocalRound(){
+ const s=localState;s.round++;
+ s.players.forEach((p,i)=>{p.x=i===0?-180:180;p.vx=0;p.move=0;p.action=null;p.defense=100;p.facing=i===0?1:-1;});
+ s.phase="countdown";s.countdown=3;s.phaseAt=performance.now();s.roundAt=performance.now();
+ status.textContent="다음 라운드 준비!";
+}
+function updateLocal(now){
+ const s=localState;if(!s)return;
+ if(s.phase==="countdown"){
+  const elapsed=Math.floor((now-s.phaseAt)/1000);s.countdown=Math.max(0,3-elapsed);
+  if(elapsed>=3){s.phase="playing";s.roundAt=now;status.textContent="경기 시작!";}
+ }else if(s.phase==="roundOver"&&now-s.phaseAt>1700){resetLocalRound();}
+ else if(s.phase==="playing"){
+  s.knockbackLevel=1+Math.floor((now-s.roundAt)/20000);
+  const [a,b]=s.players;
+  for(const p of s.players){
+   p.vx+=p.move*0.55;p.x+=p.vx;p.vx*=0.88;
+   if(p.defense<100)p.defense=Math.min(100,p.defense+0.35);
+   if(p.x<=-390||p.x>=390){endLocalRound(p);break;}
+  }
+  if(Math.abs(a.x-b.x)<155){
+   const aa=a.action,ba=b.action;
+   const fresh=x=>x&&now-x.at<220;
+   if(fresh(aa)&&fresh(ba)){
+    const force=6*s.knockbackLevel;
+    if(aa.type==="attack"&&ba.type==="attack"){
+     const push=aa.height===ba.height?2.5:force;a.vx-=push;b.vx+=push;
+    }else{
+     for(const [attacker,defender] of [[a,b],[b,a]]){
+      if(attacker.action?.type!=="attack"||defender.action?.type!=="defend")continue;
+      if(defender.defense>=20){defender.defense-=20;defender.vx+=(defender===a?-2:2);attacker.vx+=(attacker===a?-1:1);}
+      else defender.vx+=(defender===a?-force:force);
+     }
+    }
+    a.action=null;b.action=null;
+   }else{
+    for(const [attacker,defender] of [[a,b],[b,a]]){
+     if(!fresh(attacker.action)||attacker.action.type!=="attack"||!fresh(defender.action)||defender.action.type!=="defend")continue;
+     if(defender.defense>=20){defender.defense-=20;defender.vx+=(defender===a?-2:2);}
+     else defender.vx+=(defender===a?-force:force);
+     attacker.action=null;defender.action=null;
+    }
+   }
+  }
+  for(const p of s.players)if(p.action&&now-p.action.at>230)p.action=null;
+ }
+}
 document.querySelector("#find").onclick=()=>{
-  socket.emit("queue",{name:document.querySelector("#name").value||"Player"});
-  status.textContent="상대를 찾는 중…";
+ mode="online";localState=null;onlineControls.style.display="flex";
+ socket.emit("queue",{name:document.querySelector("#name").value||"Player"});
+ status.textContent="상대를 찾는 중…";
 };
 socket.on("queueStatus",()=>status.textContent="상대를 찾는 중…");
-socket.on("matchFound",s=>{state=s;status.textContent="상대가 연결됐어. 준비!";});
-socket.on("state",s=>{state=s;});
+socket.on("matchFound",s=>{onlineState=s;mode="online";status.textContent="상대가 연결됐어. 준비!";});
+socket.on("state",s=>{onlineState=s;});
 socket.on("roundResult",r=>{status.textContent=r.matchOver?"경기 종료":"라운드 종료";});
 socket.on("opponentLeft",()=>status.textContent="상대가 나가서 승리했어.");
-function send(data){if(state?.phase==="playing")socket.emit("input",data);}
+function send(data){if(mode==="online"&&onlineState?.phase==="playing")socket.emit("input",data);}
 document.querySelectorAll("[data-move]").forEach(b=>b.onclick=()=>send({move:Number(b.dataset.move)}));
 document.querySelectorAll("[data-attack]").forEach(b=>b.onclick=()=>send({attack:b.dataset.attack}));
 document.querySelectorAll("[data-defend]").forEach(b=>b.onclick=()=>send({defend:b.dataset.defend}));
+
+function drawPlayer(p,xOffset){
+ const x=480+p.x;
+ ctx.fillStyle="#fff";ctx.fillRect(x-13,270,26,75);
+ ctx.beginPath();ctx.arc(x,250,15,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle="#dbeafe";ctx.fillRect(x-17,349,34,5);
+ ctx.fillStyle="#22c55e";ctx.fillRect(x-17,349,34*Math.max(0,p.defense/100),5);
+}
 function draw(){
-  ctx.clearRect(0,0,960,540);
-  ctx.fillStyle="#4d8d50";ctx.fillRect(0,345,960,40);
-  ctx.fillStyle="#a65e45";ctx.fillRect(0,385,960,155);
-  ctx.fillStyle="#fff";ctx.fillRect(0,330,960,15);
-  if(state){
-    const [a,b]=state.players;
-    document.querySelector("#left").textContent=a.name+" "+a.score;
-    document.querySelector("#right").textContent=b.name+" "+b.score;
-    document.querySelector("#round").textContent="ROUND "+state.round;
-    for(const p of state.players){
-      const x=480+p.x;
-      ctx.fillStyle="#fff";ctx.fillRect(x-13,270,26,75);
-      ctx.beginPath();ctx.arc(x,250,15,0,Math.PI*2);ctx.fill();
-    }
-    if(state.phase==="countdown"){
-      ctx.font="bold 64px sans-serif";ctx.textAlign="center";ctx.fillStyle="#fff";
-      ctx.fillText(state.countdown||"GO",480,170);
-    }
-    if(state.phase==="matchOver"){
-      ctx.font="bold 48px sans-serif";ctx.textAlign="center";ctx.fillStyle="#fff";
-      ctx.fillText("MATCH OVER",480,180);
-    }
+ if(mode==="local")updateLocal(performance.now());
+ const state=mode==="local"?localState:onlineState;
+ ctx.clearRect(0,0,960,540);
+ ctx.fillStyle="#4d8d50";ctx.fillRect(0,345,960,40);
+ ctx.fillStyle="#a65e45";ctx.fillRect(0,385,960,155);
+ ctx.fillStyle="#fff";ctx.fillRect(0,330,960,15);
+ if(state){
+  const [a,b]=state.players;
+  document.querySelector("#left").textContent=a.name+" "+a.score;
+  document.querySelector("#right").textContent=b.name+" "+b.score;
+  document.querySelector("#round").textContent="ROUND "+state.round;
+  state.players.forEach(p=>drawPlayer(p));
+  if(state.phase==="countdown"||state.phase==="matchOver"||state.phase==="roundOver"){
+   ctx.font="bold 54px sans-serif";ctx.textAlign="center";ctx.fillStyle="#fff";
+   const label=state.phase==="countdown"?(state.countdown||"GO"):state.phase==="matchOver"?"MATCH OVER":"ROUND END";
+   ctx.fillText(label,480,180);
   }
-  requestAnimationFrame(draw);
+ }
+ requestAnimationFrame(draw);
 }
 draw();
 </script>
