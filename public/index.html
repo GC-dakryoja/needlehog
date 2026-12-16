@@ -126,51 +126,55 @@ function resetLocalRound(){
  status.textContent="다음 라운드 준비!";
 }
 function updateLocal(now){
- const s=localState;if(!s)return;
+ const s=localState;
+ if(!s)return;
  if(s.phase==="countdown"){
-  const elapsed=Math.floor((now-s.phaseAt)/1000);s.countdown=Math.max(0,3-elapsed);
+  const elapsed=Math.floor((now-s.phaseAt)/1000);
+  s.countdown=Math.max(0,3-elapsed);
   if(elapsed>=3){s.phase="playing";s.roundAt=now;status.textContent="경기 시작!";}
- }else if(s.phase==="roundOver"&&now-s.phaseAt>1700){resetLocalRound();}
- else if(s.phase==="playing"){
-  s.knockbackLevel=1+Math.floor((now-s.roundAt)/20000);
-  const [a,b]=s.players;
-  for(const p of s.players){
-   if(p.move!==0)p.facing=p.move>0?1:-1;
-   p.vx+=p.move*0.55;p.x+=p.vx;p.vx*=0.88;
-   if(p.defense<100)p.defense=Math.min(100,p.defense+0.35);
-   if(p.x<=-390||p.x>=390){endLocalRound(p);break;}
-  }
-  if(Math.abs(a.x-b.x)<155){
-   const aa=a.action,ba=b.action;
-   const fresh=x=>x&&now-x.at<220;
-   if(fresh(aa)&&fresh(ba)){
-    const force=6*s.knockbackLevel;
-    if(aa.type==="attack"&&ba.type==="attack"){
-     const push=aa.height===ba.height?2.5:force;a.vx-=push;b.vx+=push;
-    }else{
-     for(const [attacker,defender] of [[a,b],[b,a]]){
-      if(attacker.action?.type!=="attack"||defender.action?.type!=="defend")continue;
-      if(defender.defense>=20){defender.defense-=20;defender.vx+=(defender===a?-2:2);attacker.vx+=(attacker===a?-1:1);}
-      else defender.vx+=(defender===a?-force:force);
-     }
-    }
-    a.action=null;b.action=null;
-   }else{
-    for(const [attacker,defender] of [[a,b],[b,a]]){
-     if(!fresh(attacker.action)||attacker.action.type!=="attack")continue;
-     if(fresh(defender.action)&&defender.action.type==="defend"){
-      if(defender.defense>=20){defender.defense-=20;defender.vx+=(defender===a?-2:2);}
-      else defender.vx+=(defender===a?-force:force);
-      attacker.action=null;defender.action=null;
-     }else if(!fresh(defender.action)){
-      defender.vx+=(defender===a?-force:force);
-      attacker.action=null;
-     }
-    }
-   }
-  }
-  for(const p of s.players)if(p.action&&now-p.action.at>230)p.action=null;
+  return;
  }
+ if(s.phase==="roundOver"){
+  if(now-s.phaseAt>1700)resetLocalRound();
+  return;
+ }
+ if(s.phase!=="playing")return;
+
+ s.knockbackLevel=1+Math.floor((now-s.roundAt)/20000);
+ const [p1,p2]=s.players;
+ for(const p of s.players){
+  if(p.move!==0)p.facing=p.move>0?1:-1;
+  p.vx+=p.move*0.55;
+  p.x+=p.vx;
+  p.vx*=0.88;
+  if(p.defense<100)p.defense=Math.min(100,p.defense+0.35);
+  if(p.x<=-390||p.x>=390){endLocalRound(p);return;}
+ }
+
+ // 한 번 누른 공격은 한 번만 판정하고, 렌더링 루프와 전투 판정을 분리한다.
+ const fresh=a=>a&&now-a.at<=180;
+ if(Math.abs(p1.x-p2.x)<155){
+  const attackers=[p1,p2].filter(p=>p.action?.type==="attack"&&fresh(p.action));
+  if(attackers.length===2){
+   const same=p1.action.height===p2.action.height;
+   const push=same?2.5:6*s.knockbackLevel;
+   p1.vx-=push;p2.vx+=push;
+   p1.action=null;p2.action=null;
+  }else if(attackers.length===1){
+   const attacker=attackers[0],defender=attacker===p1?p2:p1;
+   const guarded=fresh(defender.action)&&defender.action.type==="defend"&&defender.defense>=20;
+   if(guarded){
+    defender.defense-=20;
+    defender.vx+=defender===p1?-2:2;
+    attacker.vx+=attacker===p1?-1:1;
+    defender.action=null;
+   }else{
+    defender.vx+=(defender===p1?-1:1)*6*s.knockbackLevel;
+   }
+   attacker.action=null;
+  }
+ }
+ for(const p of s.players)if(p.action&&now-p.action.at>180)p.action=null;
 }
 document.querySelector("#find").onclick=()=>{
  mode="online";localState=null;onlineControls.style.display="flex";
