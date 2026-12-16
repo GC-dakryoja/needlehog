@@ -83,7 +83,7 @@ document.querySelector("#local").onclick=beginBinding;
 
 function makeLocalPlayer(index){
  return {id:"p"+index,name:"P"+(index+1),x:index===0?-180:180,vx:0,score:0,
- facing:index===0?1:-1,defense:100,action:null,move:0};
+ facing:index===0?1:-1,defense:100,action:null,move:0,nextAttackAt:0};
 }
 function startLocalGame(){
  mode="local";onlineControls.style.display="none";
@@ -98,7 +98,7 @@ function localKeyDown(key){
   if(key===map.left)p.move=-1;
   if(key===map.right)p.move=1;
   if(key===map.top||key===map.middle||key===map.bottom){
-   p.action={type:"attack",height:key===map.top?"top":key===map.middle?"middle":"bottom",at:performance.now()};
+   const now=performance.now();\n   if(now>=p.nextAttackAt){p.action={type:"attack",height:key===map.top?"top":key===map.middle?"middle":"bottom",at:now};p.nextAttackAt=now+650;}
   }
   if(key===map.defend)p.action={type:"defend",height:"any",at:performance.now()};
  });
@@ -143,8 +143,7 @@ function updateLocal(now){
  s.knockbackLevel=1+Math.floor((now-s.roundAt)/20000);
  const [p1,p2]=s.players;
  for(const p of s.players){
-  if(p.move!==0)p.facing=p.move>0?1:-1;
-  p.vx+=p.move*0.55;
+  // 이동 방향보다 상대 위치를 우선해 항상 상대를 바라보게 한다.\n  const opponent=p===p1?p2:p1;\n  if(Math.abs(opponent.x-p.x)>2)p.facing=opponent.x>p.x?1:-1;\n  p.vx+=p.move*0.55;
   p.x+=p.vx;
   p.vx*=0.88;
   if(p.defense<100)p.defense=Math.min(100,p.defense+0.35);
@@ -156,9 +155,7 @@ function updateLocal(now){
  if(Math.abs(p1.x-p2.x)<155){
   const attackers=[p1,p2].filter(p=>p.action?.type==="attack"&&fresh(p.action));
   if(attackers.length===2){
-   const same=p1.action.height===p2.action.height;
-   const push=same?2.5:6*s.knockbackLevel;
-   p1.vx-=push;p2.vx+=push;
+   const same=p1.action.height===p2.action.height;\n   const push=same?2.5:6*s.knockbackLevel;\n   const direction=p1.x<=p2.x?1:-1;\n   p1.vx-=push*direction;p2.vx+=push*direction;
    p1.action=null;p2.action=null;
   }else if(attackers.length===1){
    const attacker=attackers[0],defender=attacker===p1?p2:p1;
@@ -169,7 +166,7 @@ function updateLocal(now){
     attacker.vx+=attacker===p1?-1:1;
     defender.action=null;
    }else{
-    defender.vx+=(defender===p1?-1:1)*6*s.knockbackLevel;
+    const direction=defender.x>attacker.x?1:-1;\n    defender.vx+=direction*6*s.knockbackLevel;
    }
    attacker.action=null;
   }
