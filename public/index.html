@@ -33,11 +33,11 @@ small{display:block;text-align:center;color:#cbd5e1;margin-top:10px}
 <button data-move="-1">← 이동</button><button data-attack="top">상 공격</button><button data-attack="middle">중 공격</button><button data-attack="bottom">하 공격</button>
 <button data-defend="top">상 방어</button><button data-defend="middle">중 방어</button><button data-defend="bottom">하 방어</button><button data-move="1">이동 →</button>
 </div>
-<small>로컬 모드는 설정한 키보드로 조작해. 온라인 모드는 아래 버튼으로 조작할 수 있어.</small>
+<small>로컬은 직접 지정한 키로 조작해. 상·중·하 공격과 상·중·하 방어 키를 각각 설정해.</small>
 </main>
 <div id="setup"><div class="dialog">
 <h2>로컬 조작키 설정</h2><div id="prompt">P1 왼쪽 이동 키를 눌러줘.</div>
-<div id="keylist"></div><p class="hint">화면 안내에 따라 12개 키를 차례로 지정해. 이미 지정한 키는 다시 사용할 수 없어.</p>
+<div id="keylist"></div><p class="hint">화면 안내에 따라 16개 키를 차례로 지정해. 이미 지정한 키는 다시 사용할 수 없어.</p>
 </div></div>
 <script src="/socket.io/socket.io.js"></script>
 <script>
@@ -48,7 +48,8 @@ let mode="idle",onlineState=null,localState=null,keyMap=[{},{}],bindingStep=0;
 const actions=[
  {id:"left",label:"왼쪽 이동"},{id:"right",label:"오른쪽 이동"},
  {id:"top",label:"상 공격"},{id:"middle",label:"중 공격"},
- {id:"bottom",label:"하 공격"},{id:"defend",label:"방어"}
+ {id:"bottom",label:"하 공격"},
+ {id:"guardTop",label:"상 방어"},{id:"guardMiddle",label:"중 방어"},{id:"guardBottom",label:"하 방어"}
 ];
 const keyName=k=>k===" "?"Space":k.length===1?k.toUpperCase():k;
 function renderKeyList(){
@@ -75,7 +76,7 @@ function onBindingKey(e){
  if(allAssignedKeys().includes(key)){status.textContent="이미 사용 중인 키야. 다른 키를 눌러줘.";return;}
  const p=Math.floor(bindingStep/actions.length),a=actions[bindingStep%actions.length];
  keyMap[p][a.id]=key;bindingStep++;renderKeyList();
- if(bindingStep<12){showBindingPrompt();return;}
+ if(bindingStep<16){showBindingPrompt();return;}
  setup.style.display="none";startLocalGame();
 }
 document.addEventListener("keydown",e=>{if(mode==="binding")onBindingKey(e);});
@@ -97,11 +98,13 @@ function localKeyDown(key){
   const map=keyMap[i];
   if(key===map.left)p.move=-1;
   if(key===map.right)p.move=1;
+  const now=performance.now();
   if(key===map.top||key===map.middle||key===map.bottom){
-   const now=performance.now();
-   if(now>=p.nextAttackAt){p.action={type:"attack",height:key===map.top?"top":key===map.middle?"middle":"bottom",at:now};p.nextAttackAt=now+650;}
+   if(now>=p.nextAttackAt){p.action={type:"attack",height:key===map.top?"top":key===map.middle?"middle":"bottom",at:now,until:now+180};p.nextAttackAt=now+900;}
   }
-  if(key===map.defend)p.action={type:"defend",height:"any",at:performance.now()};
+  if(key===map.guardTop||key===map.guardMiddle||key===map.guardBottom){
+   p.action={type:"defend",height:key===map.guardTop?"top":key===map.guardMiddle?"middle":"bottom",at:now,until:now+180};
+  }
  });
 }
 function localKeyUp(key){
@@ -122,7 +125,7 @@ function endLocalRound(loser){
 }
 function resetLocalRound(){
  const s=localState;s.round++;
- s.players.forEach((p,i)=>{p.x=i===0?-180:180;p.vx=0;p.move=0;p.action=null;p.defense=100;p.facing=i===0?1:-1;});
+ s.players.forEach((p,i)=>{p.x=i===0?-180:180;p.vx=0;p.move=0;p.action=null;p.defense=100;p.facing=i===0?1:-1;p.nextAttackAt=0;});
  s.phase="countdown";s.countdown=3;s.phaseAt=performance.now();s.roundAt=performance.now();
  status.textContent="다음 라운드 준비!";
 }
@@ -154,30 +157,37 @@ function updateLocal(now){
   if(p.x<=-390||p.x>=390){endLocalRound(p);return;}
  }
 
- // 한 번 누른 공격은 한 번만 판정하고, 렌더링 루프와 전투 판정을 분리한다.
- const fresh=a=>a&&now-a.at<=180;
- if(Math.abs(p1.x-p2.x)<155){
-  const attackers=[p1,p2].filter(p=>p.action?.type==="attack"&&fresh(p.action));
-  if(attackers.length===2){
+ // 공격은 180ms 동안 유효하며, 한 번의 공격은 한 번만 충돌 판정한다.
+ const active=(a)=>a&&now<=a.until;
+ const inRange=Math.abs(p1.x-p2.x)<=155;
+ if(inRange){
+  const a1=active(p1.action)&&p1.action.type==="attack";
+  const a2=active(p2.action)&&p2.action.type==="attack";
+  if(a1&&a2){
    const same=p1.action.height===p2.action.height;
    const push=same?2.5:6*s.knockbackLevel;
-   p1.vx+=p2.facing*push;p2.vx+=p1.facing*push;
+   p1.vx-=p1.facing*push;
+   p2.vx-=p2.facing*push;
    p1.action=null;p2.action=null;
-  }else if(attackers.length===1){
-   const attacker=attackers[0],defender=attacker===p1?p2:p1;
-   const guarded=fresh(defender.action)&&defender.action.type==="defend"&&defender.defense>=20;
-   if(guarded){
-    defender.defense-=20;
-    defender.vx+=defender===p1?-2:2;
-    attacker.vx+=attacker===p1?-1:1;
-    defender.action=null;
-   }else{
-    defender.vx+=attacker.facing*6*s.knockbackLevel;
+  }else{
+   for(const attacker of s.players){
+    if(!active(attacker.action)||attacker.action.type!=="attack")continue;
+    const defender=attacker===p1?p2:p1;
+    const guarding=active(defender.action)&&defender.action.type==="defend";
+    if(guarding&&defender.action.height===attacker.action.height&&defender.defense>=20){
+     defender.defense-=20;
+     defender.vx+=attacker.facing*2;
+     attacker.vx-=attacker.facing*1;
+     defender.nextAttackAt=now; // 성공적으로 방어하면 즉시 반격 가능
+    }else{
+     defender.vx+=attacker.facing*6*s.knockbackLevel;
+    }
+    attacker.action=null;
+    if(guarding)defender.action=null;
    }
-   attacker.action=null;
   }
  }
- for(const p of s.players)if(p.action&&now-p.action.at>180)p.action=null;
+ for(const p of s.players)if(p.action&&now>p.action.until)p.action=null;
 }
 document.querySelector("#find").onclick=()=>{
  mode="online";localState=null;onlineControls.style.display="flex";
